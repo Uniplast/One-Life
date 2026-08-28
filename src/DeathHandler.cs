@@ -10,7 +10,7 @@ namespace OneLife
        This basically checks for a player death BEFORE they had a chance to eject from the plane.
     */
     [HarmonyPatch(typeof(Pilot), "ApplyDamage")]
-    public static class InCockpitDeathPatch
+    public static class CockpitDeathHandler
     {
         /* This is a bit strange. Needing the prefix here allows the postfix function
            to know that they were already dead if they kept getting shot after they died.
@@ -40,9 +40,9 @@ namespace OneLife
             Player player = __instance.aircraft.Player;
 
             Pilot[] pilots = __instance.aircraft.pilots;
-            Pilot primarySeat = (pilots?.Length > 0) ? pilots[0] : null;
+            Pilot playerPilot = (pilots?.Length > 0) ? pilots[0] : null;
 
-            if (primarySeat != __instance) return; // AI copilot in a player-controlled aircraft.
+            if (playerPilot != __instance) return; // AI copilot in a player-controlled aircraft.
 
             if (player == null) return; // Stupid AI pilot, so who cares if they got shot??
 
@@ -51,13 +51,16 @@ namespace OneLife
             RescueState.Blocked.Remove(player);
             RescueState.AwaitingSortie.Remove(player);
 
-            DateTime cooldownUntil = DateTime.UtcNow.AddMinutes(Plugin.DeathCooldownMinutes);
+            DateTime cooldownUntil = Plugin.FastMode.Value ? DateTime.UtcNow.AddMinutes(8) : DateTime.UtcNow.AddMinutes(Plugin.DeathCooldownMinutes);
             RescueState.DeathCooldown[player] = cooldownUntil;
 
             string msg = $"<color=#FF9822FF>{player.GetDisplayName(PlayerNameContext.Other)} was killed and is on cooldown!</color>";
             MissionMessages.ShowMessage(msg, true, null, true);
 
-            Plugin.Log.LogInfo($"{player.GetDisplayName(PlayerNameContext.Other)} was killed in the cockpit and is blocked from selecting a new airframe for {Plugin.DeathCooldownMinutes} minute(s).");
+            int cooldown = Plugin.FastMode.Value ? 8 : Plugin.DeathCooldownMinutes;
+            Plugin.Log.LogInfo($"{player.GetDisplayName(PlayerNameContext.Other)} was killed in the cockpit and is blocked from selecting a new airframe for {cooldown} minute(s).");
+
+            DefeatHandler.CheckIfMissionFailed(player.HQ);
         }
     }
 
@@ -72,7 +75,7 @@ namespace OneLife
             if (!ServerDetection.IsServer) return true;
 
             Player player = __instance.Networkplayer;
-            if (player != null && RescueState.Blocked.Contains(player))
+            if (player && RescueState.Blocked.Contains(player))
             {
                 __state = false;
                 return false;
@@ -101,16 +104,19 @@ namespace OneLife
                were getting their cooldowns reset back to 20 minutes when they died waiting for rescue.
                We only want the players to suffer through a cooldown for a MAXIMUM of what the cooldown
                is set to. Some players were dying after ejecting close to when their cooldown was
-               going to expire, only to have their cooldown reset when they died. This check here fixes it.
+               going to expire, only to have their cooldown reset when they died lol. This check here fixes it.
             */
 
             if (!RescueState.DeathCooldown.ContainsKey(player))
             {
-                DateTime cooldownUntil = DateTime.UtcNow.AddMinutes(Plugin.DeathCooldownMinutes);
+                DateTime cooldownUntil = Plugin.FastMode.Value ? DateTime.UtcNow.AddMinutes(8) : DateTime.UtcNow.AddMinutes(Plugin.DeathCooldownMinutes);
                 RescueState.DeathCooldown[player] = cooldownUntil;
             }
 
-            Plugin.Log.LogInfo($"{player.GetDisplayName(PlayerNameContext.Other)} was killed while ejected and is blocked from selecting a new airframe for {Plugin.DeathCooldownMinutes} minute(s).");
+            int cooldown = Plugin.FastMode.Value ? 8 : Plugin.DeathCooldownMinutes;
+            Plugin.Log.LogInfo($"{player.GetDisplayName(PlayerNameContext.Other)} was killed while ejected and is blocked from selecting a new airframe for {cooldown} minute(s).");
+
+            DefeatHandler.CheckIfMissionFailed(player.HQ);
         }
     }
 }

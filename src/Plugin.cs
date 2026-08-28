@@ -11,11 +11,16 @@ namespace OneLife
         internal static ManualLogSource Log;
 
         //internal static ConfigEntry<bool> PreventEnemyCapture;
-        //internal static ConfigEntry<bool> AllowFriendlyAIRescue;
+        //internal static ConfigEntry<bool> DisableFriendlyAIRescue;
+        internal static ConfigEntry<bool> FastMode;
+        internal static ConfigEntry<bool> FailIfAllOnCooldown;
         internal static ConfigEntry<float> CooldownBroadcastIntervalMinutes;
+        //internal static ConfigEntry<bool> PreventPlayerPilotDeath;
 
         internal static readonly int DeathCooldownMinutes = 20;
+        internal static readonly float StationarySpeedThreshold = 15.0f;
         //internal static readonly int AIRescueCooldownMinutes = 8;
+        internal static readonly float RescueRadiusBonus = 0f;
         private Harmony harmony;
 
         private void Awake()
@@ -31,19 +36,44 @@ namespace OneLife
                     "How often to broadcast a chat message listing players and their death cooldowns. Nothing is sent if no one is on cooldown. You might need to restart the server if you change this.",
                     new AcceptableValueRange<float>(1f, 10f)));
 
-/*            PreventEnemyCapture = Config.Bind(
-                "General", "Prevent Enemy Capture",
-                true,
+            FastMode = Config.Bind(
+                "General",
+                "Fast Mode",
+                false,
                 new ConfigDescription(
-                    "When enabled, prevents players from getting captured by enemy AI.",
-                    null));
+                    "Removes requirement for rescuers to RTB after rescuing a player."));
 
-            AllowFriendlyAIRescue = Config.Bind(
-                "General", "Allow Friendly AI Rescue",
+            FailIfAllOnCooldown = Config.Bind(
+                "General",
+                "Fail mission if everybody in any faction is on cooldown.",
                 true,
                 new ConfigDescription(
-                    "When enabled, allows players to get rescued by friendly AI.",
-                    null));*/
+                    "Fails the mission if all players in your faction are on cooldown for any reason."));
+            
+
+            /*PreventPlayerPilotDeath = Config.Bind(
+                  "General", "Prevent Player Pilot Death",
+                  true,
+                  new ConfigDescription(
+                      "Prevents players who've ejected from being able to be killed while they're waiting for rescue",
+                      null));
+            */
+
+            /*PreventEnemyCapture = Config.Bind(
+                  "General", "Prevent Enemy Capture",
+                  true,
+                  new ConfigDescription(
+                      "Prevents players from getting captured by enemy AI.",
+                      null));
+            */
+
+            /*DisableFriendlyAIRescue = Config.Bind(
+                  "General", "Disable Friendly AI Rescue",
+                  true,
+                  new ConfigDescription(
+                      "Prevents players from getting rescued by friendly AI units.",
+                      null));
+            */
 
             harmony = new Harmony(PluginInfo.PLUGIN_GUID);
             harmony.PatchAll();

@@ -23,9 +23,6 @@ namespace OneLife
     */
     public static class EjectionHandler
     {
-        
-        private const float StationarySpeedThreshold = 15.0f;
-
         public static void Postfix(PilotDismounted __instance)
         {
 
@@ -40,7 +37,7 @@ namespace OneLife
                    Considering this mod REQUIRES you to rescue players to get them back (unless their cooldown times out),
                    and since there is no visual difference between AI pilots and player pilots, I just decided to derezz
                    the AI pilot when they all eject from the aircraft.
-                */ 
+                */
                 UnityEngine.Object.Destroy(__instance.gameObject); //DIE YOU FUCKING AI PILOT!!
                 return;
             }
@@ -66,10 +63,13 @@ namespace OneLife
             RescueState.Blocked.Add(player);
             RescueState.StillFalling.Add(player);
 
-            DateTime timeoutUntil = DateTime.UtcNow.AddMinutes(Plugin.DeathCooldownMinutes);
+            DateTime timeoutUntil = Plugin.FastMode.Value ? DateTime.UtcNow.AddMinutes(8) : DateTime.UtcNow.AddMinutes(Plugin.DeathCooldownMinutes); ;
             RescueState.DeathCooldown[player] = timeoutUntil;
 
-            Plugin.Log.LogInfo($"{player.GetDisplayName(PlayerNameContext.Other)} ejected. Blocked from selecting a new airframe until rescued, or for up to {Plugin.DeathCooldownMinutes} minute(s) if no one gets to them first.");
+            int cooldown = Plugin.FastMode.Value ? 8 : Plugin.DeathCooldownMinutes;
+            Plugin.Log.LogInfo($"{player.GetDisplayName(PlayerNameContext.Other)} ejected. Blocked from selecting a new airframe until rescued, or for up to {cooldown} minute(s) if no one gets to them first.");
+
+            DefeatHandler.CheckIfMissionFailed(player.HQ);
         }
 
         //Checks if player is still on the ground, not moving, within or near a friendly airbase.
@@ -83,13 +83,13 @@ namespace OneLife
             }
 
             if (!aircraft.IsLanded()) return false;
-            if (aircraft.speed > StationarySpeedThreshold) return false;
+            if (aircraft.speed > Plugin.StationarySpeedThreshold) return false;
             if (!player.HQ.AnyNearAirbase(aircraft.transform.position, out _)) return false;
 
             return true;
         }
     }
-    
+
     // This hopefully makes players invincible after they eject and are waiting for rescue.
     [HarmonyPatch(typeof(PilotDismounted), "TakeDamage")]
     public static class EjectedInvincibilityTakeDamagePatch
@@ -99,9 +99,9 @@ namespace OneLife
             if (!ServerDetection.IsServer) return true;
 
             Player player = __instance.Networkplayer;
-            
+
             //Don't make AI ejected pilots invincible. There shouldn't be any anyways because I'm derezzing them upon ejecting, but I'll do this just in case.
-            if (player == null) return false;
+            if (player == null) return true;
 
             //If player is in the "Blocked" dictionary, that means they're ejected and waiting for rescue,
             //so checking for this and returning false SHOULD hopefully avoid damage to a player after they eject.
@@ -123,7 +123,7 @@ namespace OneLife
             Player player = __instance.Networkplayer;
 
             //Don't make AI ejected pilots invincible. There shouldn't be any anyways because I'm derezzing them upon ejecting, but I'll do this just in case.
-            if (player == null) return false;
+            if (player == null) return true;
 
             //If player is in the "Blocked" dictionary, that means they're ejected and waiting for rescue,
             //so checking for this and returning false SHOULD hopefully avoid damage to a player after they eject.

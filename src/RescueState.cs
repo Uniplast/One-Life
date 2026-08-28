@@ -49,7 +49,7 @@ namespace OneLife
         */
         internal static readonly HashSet<Player> StillFalling = new HashSet<Player>();
 
-        /* Maps a 'Player' object to their Steam ID. Used for keeping track of each player's
+        /* Maps a SteamID to a 'Player' object. Used for keeping track of each player's
            'Player' object when they connect or disconnect, so the cooldown system can still function
             correctly when players disconnect or reconnects.
         */

@@ -79,8 +79,6 @@ namespace OneLife
     [HarmonyPatch(typeof(NetworkManagerNuclearOption), "SpawnCharacter")]
     public static class ConnectMessageBroadcast
     {
-        private const string WelcomeMessage = $"<color=#FF9822FF>This is One Life Only! Your pilot needs to survive for you to take off in a new aircraft. If you eject, you can be rescued by helis or a brave cricket pilot with no sense of self-preservation.\n• First, they have to land right next to you and pick you up.\n• Next, they need to return to base with you safely to drop you off (successful sortie).\n• And then you should be able to spawn again.</color>";
-
         public static void Postfix(Mirage.INetworkPlayer __0)
         {
             if (!ServerDetection.IsServer) return;
@@ -91,7 +89,18 @@ namespace OneLife
             ChatManager chatManager = NetworkSceneSingleton<ChatManager>.i;
             if (chatManager == null) return;
 
-            chatManager.RpcTargetServerMessage(player.Owner, WelcomeMessage, true);
+            chatManager.RpcTargetServerMessage(player.Owner, Welcome(), true);
+        }
+
+        private static string Welcome()
+        {
+            string rtbMsg = !Plugin.FastMode.Value ? "\n• Next, they need to return to base with you safely to drop you off (successful sortie)." : "";
+            string message = "<color=#FF9822FF>This is One Life Only! Your pilot needs to survive for you to take off in a new aircraft. If you eject, you can be rescued by helis." +
+                             "\n• First, they have to land right next to you and pick you up." +
+                             rtbMsg +
+                             "\n• And then you should be able to spawn again.</color>";
+
+            return message;
         }
     }
 

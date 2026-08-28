@@ -30,6 +30,20 @@ namespace OneLife
 
             Plugin.Log.LogInfo($"{rescuedName} was rescued by {rescuerName}.");
 
+            if (Plugin.FastMode.Value)
+            {
+                /* Skip the entire RTB requirement for rescues. Players get rescued immediately when a 
+                   player picks them up. Rescuer's aircraft also can be null because the bug fix for detecting
+                   that never needs to be executed. Also, no need to check ConnectedPlayers because that's
+                   required in case a player disconnects after they've been rescued and waiting for their
+                   rescuer to RTB, but that's no longer needed in Fast Mode.
+                */
+                Unblock(rescuedPlayer, rescuedName);
+                NotifyRescuerToRTB(player, rescuedPlayer);
+                Plugin.Log.LogInfo($"Fast Mode is enabled - {rescuedName} was unblocked immediately upon rescue, no sortie required.");
+                return;
+            }
+
             Aircraft rescuerAircraft = player?.Aircraft;
             if (rescuerAircraft == null)
             {
@@ -107,11 +121,21 @@ namespace OneLife
             string rescuerName = rescuer.GetDisplayName(PlayerNameContext.Other);
             string rescuedName = rescuedPlayer.GetDisplayName(PlayerNameContext.Other);
 
-            string message = $"<color=#FF9822FF>Ok, you need to RTB, land, come to a stop, and exit your aircraft to successfully</color><color=#FFFFFFFF> rescue {rescuedName}</color>.";
+            string message = Plugin.FastMode.Value ? $"<color=#FF9822FF>You've rescued</color><color=#FFFFFFFF> {rescuedName}</color>." :
+                                                     $"<color=#FF9822FF>Ok, you need to RTB, land, come to a stop, and exit your aircraft to successfully</color><color=#FFFFFFFF> rescue {rescuedName}</color>.";
+
             chatManager.RpcTargetServerMessage(rescuer.Owner, message, true);
 
-            string savedMessage = $"<color=#FF9822FF>You've been picked up by</color><color=#21FF68FF> {rescuerName}!</color><color=#FF9822FF> They must now land at a controlled airfield, come to a full stop, and exit their aircraft to rescue you!</color>";
+            string savedMessage = Plugin.FastMode.Value ? $"<color=#FF9822FF>You've been rescued by</color><color=#21FF68FF> {rescuerName}!</color><color=#FF9822FF> You can now respawn!</color>" :
+                                                      $"<color=#FF9822FF>You've been picked up by</color><color=#21FF68FF> {rescuerName}!</color><color=#FF9822FF> They must now land at a controlled airfield, come to a full stop, and exit their aircraft to rescue you!</color>";
+
             chatManager.RpcTargetServerMessage(rescuedPlayer.Owner, savedMessage, true);
+
+            if (Plugin.FastMode.Value)
+            {
+                NotifyPlayerRescued(rescuerName, rescuedName);
+                return; //Don't broadcast anything else after this if fast mode is enabled.
+            }
 
             await Task.Delay(15000);
 
@@ -122,8 +146,6 @@ namespace OneLife
         //Tell whole server that a player was rescued.
         private static void NotifyPlayerRescued(string rescuerName, string rescuedName)
         {
-            //if (player == null) return;
-
             string msg = $"<color=#21FF68FF>{rescuedName}</color><color=#FF9822FF> has been </color><color=#21FF68FF>rescued</color><color=#FF9822FF> by</color><color=#FFFFFFFF> {rescuerName}!</color>";
             MissionMessages.ShowMessage(msg, true, null, true);
         }
