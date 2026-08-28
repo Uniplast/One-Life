@@ -27,6 +27,7 @@ namespace OneLife
             RescueState.CooldownRemaining.Clear();
             RescueState.EjectedCooldownRemaining.Clear();
             RescueState.StillFalling.Clear();
+            RescueState.FailingFactions.Clear();
 
             /* Most likely not needed because the ConnectionHandler always grabs a fresh 'Player' object
                and associates it with the player's Steam ID and also removes the player from the dictionary

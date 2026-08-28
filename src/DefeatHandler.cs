@@ -1,5 +1,6 @@
-using System.Collections.Generic;
 using NuclearOption.Networking;
+using System.Collections.Generic;
+using System.Threading.Tasks;
 
 namespace OneLife
 {
@@ -10,7 +11,7 @@ namespace OneLife
     */
     internal static class DefeatHandler
     {
-        internal static void CheckIfMissionFailed(FactionHQ hq)
+        internal static async Task CheckIfMissionFailed(FactionHQ hq)
         {
             if (!Plugin.FailIfAllOnCooldown.Value) return; //Don't do this at all if the option isn't enabled.
             if (hq == null) return;
@@ -28,6 +29,17 @@ namespace OneLife
                     return; //If there's at least one player that isn't on cooldown, then return so the mission doesn't fail.
                 }
             }
+
+            /* Prevents the broadcast message and the DeclareEndGame from firing more than once in case
+               two players within the same faction eject very close to each other, and potentially cause
+               all of this to run more than once.
+            */
+            if (!RescueState.FailingFactions.Add(hq)) return;
+
+            string rescueServerMessage = $"<color=#FF0000FF>Everybody on your team is on cooldown! Your team has failed the mission!</color>";
+            MissionMessages.ShowMessage(rescueServerMessage, true, hq, true);
+
+            await Task.Delay(5000);
 
             Plugin.Log.LogInfo($"Every player in {hq.name} is on cooldown. Mission failed the for the {hq.name} faction");
             hq.DeclareEndGame(NuclearOption.SavedMission.Outcomes.EndType.Defeat);

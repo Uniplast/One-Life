@@ -54,5 +54,13 @@ namespace OneLife
             correctly when players disconnect or reconnects.
         */
         internal static readonly Dictionary<ulong, Player> ConnectedPlayers = new Dictionary<ulong, Player>();
+
+        /* Keeps track of which faction(s) is(are) currently within the DefeatHandler's 5-second
+           delay between brodacasting the message and declaring the defeat. If the last players
+           on a faction eject (or get put on cooldown) at the same time, that could potentially
+           trigger the brodacast message to happen more than once. It's probably not an issue, honestly,
+           but I'm a perfectionist and I wanted to deal with it anyways.
+        */
+        internal static readonly HashSet<FactionHQ> FailingFactions = new HashSet<FactionHQ>();
     }
 }
