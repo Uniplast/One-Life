@@ -31,14 +31,12 @@ namespace OneLife
             */
             RescueState.ConnectedPlayers[steamId] = player;
 
-            if (!RescueState.CooldownRemaining.TryGetValue(steamId, out TimeSpan remaining)) return;
+            if (!RescueState.CooldownRemaining.TryGetValue(steamId, out DateTime until)) return;
 
             RescueState.CooldownRemaining.Remove(steamId);
             bool wasEjected = RescueState.EjectedCooldownRemaining.Remove(steamId);
 
-            if (remaining <= TimeSpan.Zero) return; // Already expired while they were disconnected so there's nothing to do.
-
-            DateTime until = DateTime.UtcNow + remaining;
+            if (until <= DateTime.UtcNow) return; // Already expired while they were disconnected so there's nothing to do.
 
             if (wasEjected)
             {
@@ -48,7 +46,7 @@ namespace OneLife
 
             RescueState.DeathCooldown[player] = until;
 
-            Plugin.Log.LogInfo($"{player.GetDisplayName(PlayerNameContext.Other)} reconnected with {remaining.TotalMinutes:0.0} minute(s) remaining on their cooldown.");
+            Plugin.Log.LogInfo($"{player.GetDisplayName(PlayerNameContext.Other)} reconnected with {(until - DateTime.UtcNow).TotalMinutes:0.0} minute(s) remaining on their cooldown.");
         }
     }
 
@@ -117,12 +115,16 @@ namespace OneLife
 
             if (RescueState.DeathCooldown.TryGetValue(player, out DateTime until))
             {
-                TimeSpan remaining = until - DateTime.UtcNow;
-                if (remaining > TimeSpan.Zero && PlayerIdentityHelper.TryGetSteamId(player, out ulong steamId))
+                if (until > DateTime.UtcNow && PlayerIdentityHelper.TryGetSteamId(player, out ulong steamId))
                 {
                     bool wasEjected = RescueState.Blocked.Contains(player);
 
-                    RescueState.CooldownRemaining[steamId] = remaining;
+                    /* Storing the same absolute deadline directly, rather than a remaining
+                       duration to be recomputed against whenever they happen to reconnect -
+                       this is what makes the cooldown keep ticking in real time through a
+                       disconnect, instead of pausing and resuming later.
+                    */
+                    RescueState.CooldownRemaining[steamId] = until;
                     if (wasEjected)
                     {
                         RescueState.EjectedCooldownRemaining.Add(steamId);
@@ -132,16 +134,25 @@ namespace OneLife
                         RescueState.EjectedCooldownRemaining.Remove(steamId);
                     }
 
-                    Plugin.Log.LogInfo($"{player.GetDisplayName(PlayerNameContext.Other)} disconnected with {remaining.TotalMinutes:0.0} minute(s) remaining on their cooldown. Information saved for when they reconnect.");
+                    Plugin.Log.LogInfo($"{player.GetDisplayName(PlayerNameContext.Other)} disconnected with {(until - DateTime.UtcNow).TotalMinutes:0.0} minute(s) remaining on their cooldown. Their cooldown will keep counting down while they're disconnected.");
                 }
             }
 
             //Remove disconnected player from being blocked from spawn just to keep all the data organized.
             //All of the relevant blockings/cooldowns will be restored if they reconnect later.
-            RescueState.Blocked.Remove(player);
+            bool wasStillBlocked = RescueState.Blocked.Remove(player);
             RescueState.AwaitingSortie.Remove(player);
             RescueState.DeathCooldown.Remove(player);
             RescueState.StillFalling.Remove(player);
+
+            /* If they were still ejected and awaiting rescue at the moment they disconnected,
+               their old pilot body would otherwise just sit abandoned in the world forever
+               once they eventually reconnect and spawn a fresh one - clean it up here instead.
+            */
+/*            if (wasStillBlocked)
+            {
+                EjectionHandler.RemoveLeftoverPilots(player);
+            }*/
 
             /* Remove player from ConnectedPlayers map because they disconnected, so there isn't any
                'Player' object for them until they reconnect. The SpawnCharacter harmony patch

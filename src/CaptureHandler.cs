@@ -1,5 +1,6 @@
 using HarmonyLib;
 using NuclearOption.Networking;
+using System;
 using System.Reflection;
 using UnityEngine;
 
@@ -44,6 +45,15 @@ namespace OneLife
                     return true; // let Capture() proceed normally with the player substituted in
                 }
 
+                /* No eligble player rescuer was found at this point, so give them a scaled cooldown
+                   if that feature is enabled.
+                */
+                if (Plugin.ScaledCooldown.Value)
+                {
+                    ScaledAIRescue(__instance);
+                    return true;
+                }
+
                 Plugin.Log.LogInfo("Blocked a friendly AI rescue attempt.");
                 CheckCaptureAgain(__instance);
                 return false;
@@ -53,7 +63,7 @@ namespace OneLife
             return true;
         }
 
-        /* Ok so this is weird. The game periodically causes pilots on the ground that're rescuable
+        /* Ok here we fuckin go. The game periodically causes pilots on the ground that're rescuable
            to scan around for anything nearby that can rescue or capture them. If it finds something,
            it'll let that unit either rescue or capture them (depending on the player's and unit's faction).
            The game doesn't use different functions for this. The single Capture function handles it
@@ -96,7 +106,7 @@ namespace OneLife
             foreach (Player player in hq.GetPlayers(false))
             {
                 Aircraft aircraft = player.Aircraft;
-                
+
                 if (aircraft == null) continue;
                 if (aircraft == parentAircraft) continue; // can't be rescued by your own downed aircraft
                 if (aircraft.disabled) continue;
@@ -106,11 +116,67 @@ namespace OneLife
                 if (aircraft.speed > 1.0f) continue;
                 if (aircraft.radarAlt > aircraft.definition.spawnOffset.y + 1.0f) continue;
                 if (FastMath.OutOfRange(pilotPosition, aircraft.transform.position, 500f)) continue;
-                
+
                 return aircraft; // Player aircraft that matches all qualifications for a rescue candidate.
             }
             return null;
         }
+
+        /* Handles scaled AI rescues. If enabled, this function calculates a cooldown for the
+           player depending on how far away from the nearest airbase they were when a friendly
+           AI rescued them.
+        */
+        private static void ScaledAIRescue(PilotDismounted pilotDismounted)
+        {
+            Player rescuedPlayer = pilotDismounted.Networkplayer;
+            if (rescuedPlayer == null) return; // shouldn't happen here, but doing it anyways.
+
+            //Distance in meters
+            float distance = DistanceToNearestAirbase(pilotDismounted);                                         // ↓ Of course check for fast mode and fallback to using the default cooldown in either mode if no airbase is found
+            double cooldownMinutes = (distance < float.MaxValue) ? (Plugin.FastMode.Value ? (distance / 1000.0) * Plugin.FastModeCooldownScale : (distance / 1000.0) * Plugin.CooldownScale) : (Plugin.FastMode.Value ? Plugin.FastModeCooldownMinutes : Plugin.DeathCooldownMinutes);
+
+            DateTime cooldownUntil = DateTime.UtcNow.AddMinutes(cooldownMinutes);
+            
+            RescueState.Blocked.Remove(rescuedPlayer);
+            RescueState.StillFalling.Remove(rescuedPlayer);
+            RescueState.DeathCooldown[rescuedPlayer] = cooldownUntil;
+
+            string rescuedName = rescuedPlayer.GetDisplayName(PlayerNameContext.Other);
+            double distanceKm = distance < float.MaxValue ? distance / 1000.0 : 0;
+
+            string msg = $"<color=#FF9822FF>{rescuedName} was rescued by a friendly AI, {distanceKm:0.0}km from the nearest airbase - on cooldown for {cooldownMinutes:0.0} minute(s).</color>";
+            MissionMessages.ShowMessage(msg, true, rescuedPlayer.HQ, true);
+
+            Plugin.Log.LogInfo($"{rescuedName} was rescued by a friendly AI {distanceKm:0.0}km from the nearest airbase - cooldown set to {cooldownMinutes:0.0} minute(s).");
+
+            DefeatHandler.CheckIfMissionFailed(rescuedPlayer.HQ);
+        }
+
+        /* Distance from a unit to the nearest airbase belonging to ITS OWN faction. Returns
+           float.MaxValue if the unit has no faction, or that faction has no airbases at all.
+        */
+        private static float DistanceToNearestAirbase(PilotDismounted pilot)
+        {
+            FactionHQ hq = pilot.NetworkHQ;
+            if (hq == null) return float.MaxValue;
+            
+            Vector3 position = pilot.transform.position;
+            float nearestDistance = float.MaxValue;
+
+            foreach (Airbase airbase in hq.GetAirbases())
+            {
+                if (airbase == null || airbase.center == null) continue;
+
+                float distance = Vector3.Distance(position, airbase.center.position);
+                if (distance < nearestDistance)
+                {
+                    nearestDistance = distance;
+                }
+            }
+
+            return nearestDistance;
+        }
+
         private static void CheckCaptureAgain(PilotDismounted pilotDismounted)
         {
             if (pilotDismounted == null) return;

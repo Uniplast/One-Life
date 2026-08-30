@@ -2,6 +2,7 @@ using HarmonyLib;
 using NuclearOption.Chat;
 using NuclearOption.Networking;
 using System;
+using System.Reflection;
 
 namespace OneLife
 {
@@ -37,7 +38,19 @@ namespace OneLife
                    Considering this mod REQUIRES you to rescue players to get them back (unless their cooldown times out),
                    and since there is no visual difference between AI pilots and player pilots, I just decided to derezz
                    the AI pilot when they all eject from the aircraft.
+
+                   Apparently, this was also causing an issue where ANY AI pilots that were intentionally placed on the ground
+                   in the mission editor would also get nuked. So, the fix here was to just check if the AI pilot has an aircraft
+                   associated with it. If so, we kill it because it was an AI that ejected from an aircraft with the player. Manually
+                   placed pilots from the mission editor don't have an aircraft associated with them, so I can just check that to
+                   differentiate between AI ejected pilots and ones intentionally placed on the ground in the mission editor.
                 */
+
+                if (!__instance.parentUnit.IsValid)
+                {
+                    Plugin.Log.LogInfo("This AI pilot isn't attached to any particular aircraft, so we leave it alone in case the pilot was placed there intentionally in the mission editor.");
+                    return;
+                }
                 UnityEngine.Object.Destroy(__instance.gameObject); //DIE YOU FUCKING AI PILOT!!
                 return;
             }
@@ -62,11 +75,21 @@ namespace OneLife
             */
             RescueState.Blocked.Add(player);
             RescueState.StillFalling.Add(player);
+            RescueState.EjectedPilots[player] = __instance;
 
-            DateTime timeoutUntil = Plugin.FastMode.Value ? DateTime.UtcNow.AddMinutes(8) : DateTime.UtcNow.AddMinutes(Plugin.DeathCooldownMinutes); ;
+            /* Save the steam ID of the player that ejected right here while the reference is still valid
+               to fix a bug that prevented players being able to be rescued if they ejected, disconnected,
+               reconnected, and then got picked up by a player. This fixes it.
+            */
+            if (PlayerIdentityHelper.TryGetSteamId(player, out ulong ejectedSteamId))
+            {
+                RescueState.EjectedPilotSteamIds[__instance] = ejectedSteamId;
+            }
+
+            DateTime timeoutUntil = Plugin.FastMode.Value ? DateTime.UtcNow.AddMinutes(Plugin.FastModeCooldownMinutes) : DateTime.UtcNow.AddMinutes(Plugin.DeathCooldownMinutes); ;
             RescueState.DeathCooldown[player] = timeoutUntil;
 
-            int cooldown = Plugin.FastMode.Value ? 8 : Plugin.DeathCooldownMinutes;
+            int cooldown = Plugin.FastMode.Value ? Plugin.FastModeCooldownMinutes : Plugin.DeathCooldownMinutes;
             Plugin.Log.LogInfo($"{player.GetDisplayName(PlayerNameContext.Other)} ejected. Blocked from selecting a new airframe until rescued, or for up to {cooldown} minute(s) if no one gets to them first.");
 
             DefeatHandler.CheckIfMissionFailed(player.HQ);
@@ -79,7 +102,7 @@ namespace OneLife
 
             if (!UnitRegistry.TryGetUnit<Aircraft>(pilotDismounted.parentUnit, out Aircraft aircraft) || aircraft == null)
             {
-                return false; // can't confirm the aircraft - default to blocking
+                return false; // Can't get an aircraft for whatever reason, so just block the execution.
             }
 
             if (!aircraft.IsLanded()) return false;
@@ -87,6 +110,60 @@ namespace OneLife
             if (!player.HQ.AnyNearAirbase(aircraft.transform.position, out _)) return false;
 
             return true;
+        }
+
+        /* This function removes all player pilots scattered all over the map once their player's cooldown expires.
+           Hopefully this will help keep the map clean and devoid of tons of soulless pilots.
+        */
+        internal static void RemoveLeftoverPilots(Player player)
+        {
+            if (RescueState.EjectedPilots.TryGetValue(player, out PilotDismounted pilotDismounted))
+            {
+                if (pilotDismounted != null)
+                {
+                    UnityEngine.Object.Destroy(pilotDismounted.gameObject);
+                }
+                RescueState.EjectedPilots.Remove(player);
+            }
+        }
+    }
+
+    /* The Alkyon uses a different method for ejections. It uses an EscapeCapsule object that detaches from
+       the plane when you eject, and thus, uses a different ejection method from all other aircraft. So, this
+       is just the patch that handles ejections purely for the Alkyon for now until another aircraft comes out
+       that may use this same ejection function.
+    */
+    [HarmonyPatch(typeof(EscapeCapsule), "StartEjection")]
+    public static class AlkyonEjectionHandler
+    {
+        private static readonly FieldInfo PlayerField = AccessTools.Field(typeof(EscapeCapsule), "player");
+
+        public static void Postfix(EscapeCapsule __instance)
+        {
+            if (!ServerDetection.IsServer) return;
+
+            if (PlayerField == null)
+            {
+                Plugin.Log.LogWarning("AlkyonEjectionHandler couldn't find 'player' object via reflection. Maybe a game update broke it?");
+                return;
+            }
+
+            Player player = (Player)PlayerField.GetValue(__instance);
+            if (player == null) return; //AI copilot
+            
+            RescueState.Blocked.Add(player);
+            RescueState.StillFalling.Add(player);
+
+            if (!RescueState.DeathCooldown.ContainsKey(player))
+            {
+                DateTime timeUntil = Plugin.FastMode.Value ? DateTime.UtcNow.AddMinutes(Plugin.FastModeCooldownMinutes) : DateTime.UtcNow.AddMinutes(Plugin.DeathCooldownMinutes);
+                RescueState.DeathCooldown[player] = timeUntil;
+            }
+
+            int cooldown = Plugin.FastMode.Value ? Plugin.FastModeCooldownMinutes : Plugin.DeathCooldownMinutes;
+            Plugin.Log.LogInfo($"{player.GetDisplayName(PlayerNameContext.Other)} ejected via escape capsule (Alkyon AB-4). Blocked from selecting a new airframe until rescued, or for up to {cooldown} minute(s) if no one gets to them first.");
+
+            DefeatHandler.CheckIfMissionFailed(player.HQ);
         }
     }
 
@@ -170,8 +247,12 @@ namespace OneLife
             if (!ServerDetection.IsServer) return;
             if (!(__instance is PilotDismounted pilotDismounted)) return; //Make sure object is a pilot
 
+            RescueState.EjectedPilotSteamIds.Remove(pilotDismounted);
+
             Player player = pilotDismounted.Networkplayer;
             if (player == null) return; //No AI pilots here
+
+            RescueState.EjectedPilots.Remove(player);
 
             if (RescueState.AwaitingSortie.Contains(player))
             {
@@ -220,6 +301,7 @@ namespace OneLife
                 RescueState.AwaitingSortie.Remove(__3);
                 RescueState.DeathCooldown.Remove(__3);
                 RescueState.StillFalling.Remove(__3);
+                EjectionHandler.RemoveLeftoverPilots(__3);
 
                 Plugin.Log.LogInfo($"{__3.GetDisplayName(PlayerNameContext.Other)}'s eject timeout expired before anyone rescued them. Unblocking...");
 

@@ -26,12 +26,15 @@ namespace OneLife
         */
         internal static readonly Dictionary<Player, DateTime> DeathCooldown = new Dictionary<Player, DateTime>();
 
-        /* Keeps track of ALL cooldowns. Needed for now until I figure out a better way to do this.
-           When players on cooldown disconnect, they get moved to this dictionary and it stores the
-           amount of time they have left on their cooldown when they disconnected, so their cooldown
-           can be restored if they reconnect. No disconnect-reconnect scumming here. :)
+        /* Keeps track of the ABSOLUTE cooldown deadline for players while they're
+           disconnected, keyed by SteamID since their 'Player' object gets destroyed on
+           disconnect. Storing the same fixed deadline (rather than a remaining duration
+           recomputed against the reconnect time) is what makes the cooldown keep ticking
+           in real time through a disconnect, instead of pausing and resuming later - a
+           player who disconnects with 10 minutes left and reconnects an hour later should
+           already be free, not still have 10 minutes remaining.
         */
-        internal static readonly Dictionary<ulong, TimeSpan> CooldownRemaining = new Dictionary<ulong, TimeSpan>();
+        internal static readonly Dictionary<ulong, DateTime> CooldownRemaining = new Dictionary<ulong, DateTime>();
 
         /* Also using this until I figure out a better way to do this. This keeps track of which players
            are on a cooldown specifically for ejections instead of death cooldowns. Only the ejection cooldown
@@ -62,5 +65,24 @@ namespace OneLife
            but I'm a perfectionist and I wanted to deal with it anyways.
         */
         internal static readonly HashSet<FactionHQ> FailingFactions = new HashSet<FactionHQ>();
+
+        /* Keeps track of players' coordinates when they eject and then disconnect from the game.
+           This allows us to remove their pilot from the game while also being able to respawn a pilot
+           back to where they were when they disconnected. Will be used in a future update.
+        */
+        internal static readonly Dictionary<Player, GlobalPosition> EjectedPlayerCoords = new Dictionary<Player,
+            GlobalPosition>();
+
+        /* Associates a Player object with their PlayerDismounted object when they eject from their aircraft.
+           This enables the removal of their pilot on the ground if they disconnect or if their cooldown expires
+           before they can be rescued.
+        */
+        internal static readonly Dictionary<Player, PilotDismounted> EjectedPilots = new Dictionary<Player, PilotDismounted>();
+
+        /* Associates a PilotDismounted object with the Steam ID of the player who owns the PilotDismounted object.
+           This is captured at the time they eject from their aircraft so if they disconnect from the server when
+           they eject, and then reconnect before they get picked up by a player, the player can still be rescued.
+        */
+        internal static readonly Dictionary<PilotDismounted, ulong> EjectedPilotSteamIds = new Dictionary<PilotDismounted, ulong>();
     }
 }

@@ -25,7 +25,7 @@ namespace OneLife
             List<string> entries = RescueState.DeathCooldown
                 .Where(kvp => !RescueState.StillFalling.Contains(kvp.Key))
                 .Select(kvp => $"{kvp.Key.GetDisplayName(PlayerNameContext.Other)} " +
-                                $"({(kvp.Value - now).TotalMinutes:0.0} minutes.)")
+                                $"({(kvp.Value - now).TotalMinutes:0.0} min.)")
                 .ToList();
 
             if (entries.Count == 0) return;
@@ -59,6 +59,15 @@ namespace OneLife
                 bool wasEjected = RescueState.Blocked.Remove(player);
                 RescueState.AwaitingSortie.Remove(player);
                 RescueState.StillFalling.Remove(player);
+
+                /* If they were still ejected and awaiting rescue when their cooldown expired,
+                   their old pilot body would otherwise just sit abandoned in the world
+                   forever once they respawn a fresh one - clean it up here instead.
+                */
+                if (wasEjected)
+                {
+                    EjectionHandler.RemoveLeftoverPilots(player);
+                }
 
                 //Broadcasts message
                 string msg = $"<color=#21FF68FF>{player.GetDisplayName(PlayerNameContext.Other)}'s cooldown expired! They can now respawn!</color>";

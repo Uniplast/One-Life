@@ -19,6 +19,16 @@ namespace OneLife
 
             Player rescuedPlayer = pilotDismounted.Networkplayer;
 
+            /* If a player disconnects after they eject, their Player object will be null, even when they
+               reconnect. This just reestablishes that connection (assuming the player reconnected at this point),
+               so this function doesn't exit prematurely because of a null reference. 
+            */
+            if (RescueState.EjectedPilotSteamIds.TryGetValue(pilotDismounted, out ulong ejectedSteamId) &&
+                RescueState.ConnectedPlayers.TryGetValue(ejectedSteamId, out Player reconnectedPlayer))
+            {
+                rescuedPlayer = reconnectedPlayer;
+            }
+
             if (rescuedPlayer == null) return; //AI pilot got rescued, so who cares?
 
             string rescuedName = rescuedPlayer.GetDisplayName(PlayerNameContext.Other);
