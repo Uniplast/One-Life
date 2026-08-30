@@ -87,7 +87,10 @@ namespace OneLife
             }
 
             DateTime timeoutUntil = Plugin.FastMode.Value ? DateTime.UtcNow.AddMinutes(Plugin.FastModeCooldownMinutes) : DateTime.UtcNow.AddMinutes(Plugin.DeathCooldownMinutes); ;
-            RescueState.DeathCooldown[player] = timeoutUntil;
+            if (!RescueState.DeathCooldown.ContainsKey(player))
+            {
+                RescueState.DeathCooldown[player] = timeoutUntil;
+            }
 
             int cooldown = Plugin.FastMode.Value ? Plugin.FastModeCooldownMinutes : Plugin.DeathCooldownMinutes;
             Plugin.Log.LogInfo($"{player.GetDisplayName(PlayerNameContext.Other)} ejected. Blocked from selecting a new airframe until rescued, or for up to {cooldown} minute(s) if no one gets to them first.");
