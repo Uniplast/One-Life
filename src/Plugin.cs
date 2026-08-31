@@ -24,7 +24,7 @@ namespace OneLife
         internal static readonly float StationarySpeedThreshold = 15.0f;
         internal static readonly float RescueRadiusBonus = 0f;
         internal static readonly float CooldownScale = 0.92f;
-        internal static readonly float FastModeCooldownScale = 0.4f;
+        //internal static readonly float FastModeCooldownScale = 0.4f;
         internal static readonly int DistanceCalculationExample = 5;
         //internal static readonly float CooldownCap = 0.75f;
         private Harmony harmony;
@@ -47,7 +47,7 @@ namespace OneLife
                 "Fast Mode",
                 false,
                 new ConfigDescription(
-                    $"Removes requirement for rescuers to RTB after rescuing a player. Also cuts cooldown time to {FastModeCooldownMinutes} minutes."));
+                    $"Removes requirement for rescuers to RTB after rescuing a player. Also cuts cooldown time to {FastModeCooldownMinutes} minutes. This option does NOT work with Friendly AI scaled cooldowns."));
 
             FailIfAllOnCooldown = Config.Bind(
                 "General",
@@ -58,10 +58,12 @@ namespace OneLife
 
             ScaledCooldown = Config.Bind(
                 "General",
-                "Friendly AI Rescues",
+                "Friendly AI Rescues with Scaled Cooldowns",
                 false,
                 new ConfigDescription(
-                    $"Allows friendly AI rescues, but gives the player a {CooldownScale} scaled cooldown (for fast mode, it's {FastModeCooldownScale}). For example, if a player gets rescued {DistanceCalculationExample} kilometer(s) away from the nearest airbase, player will receive a {DistanceCalculationExample * CooldownScale:0.0} minute cooldown. On fast mode, it would be {DistanceCalculationExample * FastModeCooldownScale:0.0} minutes."));
+                    $"Allows friendly AI rescues, but gives the player a {CooldownScale} scaled cooldown. For example, if a player gets rescued {DistanceCalculationExample} kilometer(s) away from the nearest airbase, player will receive a {DistanceCalculationExample * CooldownScale:0.0} minute cooldown. The scaled cooldowns ONLY apply to friendly AI rescues, not player rescues. This option does NOT work with fast mode."));
+
+
 
             /*ForceEjectOnLethalHit = Config.Bind(
                 "General",
@@ -98,6 +100,22 @@ namespace OneLife
                       "Prevents players from getting rescued by friendly AI units.",
                       null));
             */
+
+            FastMode.SettingChanged += (sender, args) =>
+            {
+                if (FastMode.Value && ScaledCooldown.Value)
+                {
+                    ScaledCooldown.Value = false;
+                }
+            };
+
+            ScaledCooldown.SettingChanged += (sender, args) =>
+            {
+                if (ScaledCooldown.Value && FastMode.Value)
+                {
+                    FastMode.Value = false;
+                }
+            };
 
             harmony = new Harmony(PluginInfo.PLUGIN_GUID);
             harmony.PatchAll();

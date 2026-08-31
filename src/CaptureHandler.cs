@@ -132,8 +132,8 @@ namespace OneLife
             if (rescuedPlayer == null) return; // shouldn't happen here, but doing it anyways.
 
             //Distance in meters
-            float distance = DistanceToNearestAirbase(pilotDismounted);                                         // ↓ Of course check for fast mode and fallback to using the default cooldown in either mode if no airbase is found
-            double cooldownMinutes = (distance < float.MaxValue) ? (Plugin.FastMode.Value ? (distance / 1000.0) * Plugin.FastModeCooldownScale : (distance / 1000.0) * Plugin.CooldownScale) : (Plugin.FastMode.Value ? Plugin.FastModeCooldownMinutes : Plugin.DeathCooldownMinutes);
+            float distance = DistanceToNearestAirbase(pilotDismounted);
+            double cooldownMinutes = (distance < float.MaxValue) ? (distance / 1000.0) * Plugin.CooldownScale : Plugin.DeathCooldownMinutes;
 
             DateTime cooldownUntil = DateTime.UtcNow.AddMinutes(cooldownMinutes);
             
