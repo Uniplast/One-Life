@@ -84,5 +84,48 @@ namespace OneLife
            they eject, and then reconnect before they get picked up by a player, the player can still be rescued.
         */
         internal static readonly Dictionary<PilotDismounted, ulong> EjectedPilotSteamIds = new Dictionary<PilotDismounted, ulong>();
+
+
+        /* This is used for the lives system. NOT the ticket system. The lives system works like this:
+           * Each player loses a life from their own individual lives pool when they eject or die.
+           * Your specific pilot needs to be rescued to give you back a life.
+           * This means you can go rescue your past pilots to keep yourself up or ask for a rescue.
+           * Let hosts choose if they want lives to slowly replenish back to the starting amount, and how long it takes to regain lives.
+           * If they choose to not get lives back over time, then never delete pilots that're on the ground.
+           * Maybe have a command players can run that shows how many lives players have left.
+        */
+        internal static readonly Dictionary<ulong, int> PlayerLives = new Dictionary<ulong, int>();
+
+        /* Keeps track of all pilots a player has out in the field waiting to be rescued. Rescuing
+           any of these gives their associated player 1 life back. A List (rather than a fixed array)
+           lets this grow/shrink freely as pilots are added on eject and removed on rescue or Life
+           Giver cleanup - and since new pilots are always appended, index 0 is always the OLDEST
+           one still out there, which is exactly what the Life Giver needs to despawn on expiry.
+        */
+        internal static readonly Dictionary<ulong, List<PilotDismounted>> PilotsInField = new Dictionary<ulong, List<PilotDismounted>>();
+
+        /* The Alkyon's escape capsule ejects using the StartEjection funciton before a PilotDismounted
+           object ever exists. This makes tracking cooldowns and player lives a bit annoying, but this
+           here is to help prevent removing more than one life from a player during the Alkyon's entire
+           ejection sequence. Don't need to worry about the cooldown system because once the escape pod
+           ejects, the player gets on cooldown and there's no need to track anything else after that.
+        */
+        internal static readonly HashSet<ulong> AlkyonAwaitingLanding = new HashSet<ulong>();
+
+        /* Stores a deadline for when the Life Giver will grant another life to any given player.
+           This allows the mod to tell a player and their faction when they will get another life back
+           from the life giver.
+        */
+        internal static readonly Dictionary<ulong, DateTime> NextLifeGrantTime = new Dictionary<ulong, DateTime>();
+
+        /* Stores a player's display name, which gets resolved by the PlayerIdentityHelper.GetPlayerDisplayName,
+           which I had to beef up to really make sure I'm getting a name for a player from somewhere. This is
+           basically used to grab a player's name in case they disconnect from the game and somebody rescues their
+           pilot(s) out in the field. If that happens, the game no longer has a name for them, so the messages
+           that appear saying they got rescued will say 'Unknown' in stead of their name, so this basically fixes
+           that by storing their name every time they eject, because at that point, they actually have a valid
+           name in the game.
+        */
+        internal static readonly Dictionary<ulong, string> PlayerNames = new Dictionary<ulong, string>();
     }
 }

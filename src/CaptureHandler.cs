@@ -23,9 +23,14 @@ namespace OneLife
             //Needs to not run on the client, so returns if this instance isn't a server.
             if (!ServerDetection.IsServer) return true;
 
+            /* The cooldown and lives system both block enemy AI captures and friendly AI
+               rescues, so this function doesn't need to check which system is currently 
+               running.
+            */
+
             if (capturingUnit == null) return true;
 
-            //Enemy capture attempt
+            //Enemy capture attempt. Blocked by both systens.
             if (capturingUnit.NetworkHQ != __instance.NetworkHQ)
             {
                 Plugin.Log.LogInfo("Blocked an enemy capture attempt.");
@@ -40,15 +45,15 @@ namespace OneLife
                 Aircraft playerRescuer = FindNearbyPlayerRescuer(__instance);
                 if (playerRescuer != null)
                 {
-                    Plugin.Log.LogInfo($"A friendly AI rescue attempt was redirected to {playerRescuer.Player.GetDisplayName(PlayerNameContext.Other)}!");
+                    Plugin.Log.LogInfo($"A friendly AI rescue attempt was redirected to {PlayerIdentityHelper.GetPlayerDisplayName(playerRescuer.Player)}!");
                     capturingUnit = playerRescuer;
                     return true; // let Capture() proceed normally with the player substituted in
                 }
 
-                /* No eligble player rescuer was found at this point, so give them a scaled cooldown
-                   if that feature is enabled.
+                /* No eligible player rescuer was found. Continue and check if AI scaled
+                   rescues are enabled. (Only works for the cooldown system right now).
                 */
-                if (Plugin.ScaledCooldown.Value)
+                if (Plugin.CooldownSystem.Value && Plugin.ScaledCooldown.Value)
                 {
                     ScaledAIRescue(__instance);
                     return true;
@@ -136,18 +141,18 @@ namespace OneLife
             double cooldownMinutes = (distance < float.MaxValue) ? (distance / 1000.0) * Plugin.CooldownScale : Plugin.DeathCooldownMinutes;
 
             DateTime cooldownUntil = DateTime.UtcNow.AddMinutes(cooldownMinutes);
-            
+
             RescueState.Blocked.Remove(rescuedPlayer);
             RescueState.StillFalling.Remove(rescuedPlayer);
             RescueState.DeathCooldown[rescuedPlayer] = cooldownUntil;
 
-            string rescuedName = rescuedPlayer.GetDisplayName(PlayerNameContext.Other);
+            string rescuedName = PlayerIdentityHelper.GetPlayerDisplayName(rescuedPlayer);
             double distanceKm = distance < float.MaxValue ? distance / 1000.0 : 0;
 
-            string msg = $"<color=#FF9822FF>{rescuedName} was rescued by a friendly AI, {distanceKm:0.0}km from the nearest airbase - on cooldown for {cooldownMinutes:0.0} minute(s).</color>";
-            MissionMessages.ShowMessage(msg, true, rescuedPlayer.HQ, true);
+            string msg = $"{rescuedName} was rescued by a friendly AI {distanceKm:0.0}km from the nearest airbase and is on cooldown for {cooldownMinutes:0.0} minute(s).";
+            MessageHandler.BroadcastToFaction(msg, rescuedPlayer.HQ, MessageHandler.Color.ORANGE);
 
-            Plugin.Log.LogInfo($"{rescuedName} was rescued by a friendly AI {distanceKm:0.0}km from the nearest airbase - cooldown set to {cooldownMinutes:0.0} minute(s).");
+            Plugin.Log.LogInfo($"{rescuedName} was rescued by a friendly AI {distanceKm:0.0}km from the nearest airbase and is on cooldown for {cooldownMinutes:0.0} minute(s).");
 
             DefeatHandler.CheckIfMissionFailed(rescuedPlayer.HQ);
         }
@@ -159,7 +164,7 @@ namespace OneLife
         {
             FactionHQ hq = pilot.NetworkHQ;
             if (hq == null) return float.MaxValue;
-            
+
             Vector3 position = pilot.transform.position;
             float nearestDistance = float.MaxValue;
 
@@ -173,7 +178,6 @@ namespace OneLife
                     nearestDistance = distance;
                 }
             }
-
             return nearestDistance;
         }
 
@@ -196,4 +200,19 @@ namespace OneLife
             CheckLanded.Invoke(pilotDismounted, null);
         }
     }
+
+    /*=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
+      LIVES SYSTEM DOWN HERE
+      =-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
+    */
+    /* For now I'm duplicating all the necessary patches in the cooldown system and modifying them
+      for the lives system. I want to keep them separated for now because that just makes working
+      on the two separate systems easier. I may end up combining all of them into single patches later
+      but I probably won't because having them separated makes it easier to work on.
+   */
+
+    //Nothing lives here yet for capturing or rescuing by friendly AI because we haven't decided yet if that's
+    //going to be a thing or not, so defaulting to capturing by AI to NOT being allowed unless the option is 
+    //selected in bepinex config.
+
 }

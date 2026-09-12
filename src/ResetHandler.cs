@@ -31,14 +31,45 @@ namespace OneLife
             RescueState.EjectedPlayerCoords.Clear();
             RescueState.EjectedPilots.Clear();
             RescueState.EjectedPilotSteamIds.Clear();
+            RescueState.PlayerLives.Clear();
+            RescueState.PilotsInField.Clear();
+            RescueState.NextLifeGrantTime.Clear();
 
-            /* Most likely not needed because the ConnectionHandler always grabs a fresh 'Player' object
-               and associates it with the player's Steam ID and also removes the player from the dictionary
-               when they disconnect. Theoretically it should never need to be cleared because it "refreshes"
-               itself whenever a player connects. I added it anyways because I'm a perfectionist and just want
-               to make sure there are no surprises or loose ends.
+            /* This fixes a bug that was causing players to not receive messages when they spawn
+               saying how many lives they had left. Apparently, the entire "mission start" logic
+               could run AFTER everything in here gets cleared and AFTER people connect to the server,
+               which is problematic because then some players may not have any lives tracked
+               when they connect and nothing will work for them. This only seems to be an issue
+               on user-hosted lobbies. Might also be an issue on single player, as well, but probably
+               works just fine on dedicated. Anyways, this is the fix for that.
             */
-            RescueState.ConnectedPlayers.Clear();
+
+            if (Plugin.LivesSystem.Value)
+            {
+                foreach (ulong steamId in RescueState.ConnectedPlayers.Keys)
+                {
+                    RescueState.PlayerLives[steamId] = Plugin.PlayerLives.Value;
+                }
+            }
+
+            /* Stops and destroys all current life giver timers at the start of the mission.
+               We don't want timers persisting between missions. That could also potentially
+               grant a player duplicate lives if that happened.
+            */
+            LifeGiverHandler.ResetAllTimers();
+
+            /* Cannot reset ConnectedPlayers here because it caused a bug. In my testing, I found
+               that if a player connects right at a mission start, the player could connect BEFORE
+               the mod cleared the ConnectedPlayers dictionary, causing that player to be invisible
+               to the mod, essentially. Lots of things would break for that particular player unless
+               they disconnected and reconnected. So, I'm not clearing it anymore here. Besides, the
+               mod's connect and disconnect patches handle it just fine and make sure that there aren't
+               any players in it there shouldn't be ie duplicate player entries.
+            */
+
+            //RestartVoteHandler.Reset();
+
+            RescueState.AlkyonAwaitingLanding.Clear();
 
             Plugin.Log.LogInfo($"New mission started. RescueState reset. {blockedCount} blocs and {cooldownCount} cooldowns cleared.");
         }

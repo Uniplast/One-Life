@@ -1,8 +1,9 @@
 using HarmonyLib;
-using NuclearOption.Chat;
 using NuclearOption.Networking;
 using NuclearOption.Networking.Authentication;
+using Steamworks;
 using System;
+using Mirage;
 
 namespace OneLife
 {
@@ -12,9 +13,11 @@ namespace OneLife
     [HarmonyPatch(typeof(NetworkManagerNuclearOption), "SpawnCharacter")]
     public static class ConnectionHandler
     {
-        public static void Postfix(Mirage.INetworkPlayer __0)
+        public static void Postfix(INetworkPlayer __0)
         {
             if (!ServerDetection.IsServer) return;
+            if (!Plugin.CooldownSystem.Value) return;
+
             if (__0 == null) return;
             if (!PlayerHelper.TryGetPlayer<Player>(__0, out Player player) || player == null) return;
 
@@ -46,7 +49,7 @@ namespace OneLife
 
             RescueState.DeathCooldown[player] = until;
 
-            Plugin.Log.LogInfo($"{player.GetDisplayName(PlayerNameContext.Other)} reconnected with {(until - DateTime.UtcNow).TotalMinutes:0.0} minute(s) remaining on their cooldown.");
+            Plugin.Log.LogInfo($"{PlayerIdentityHelper.GetPlayerDisplayName(player)} reconnected with {(until - DateTime.UtcNow).TotalMinutes:0.0} minute(s) remaining on their cooldown.");
         }
     }
 
@@ -59,44 +62,83 @@ namespace OneLife
         {
             steamId = 0;
 
-            if (player == null || player.Owner == null) return false;
+            if (player == null) return false;
 
-            NetworkAuthenticatorNuclearOption.AuthData authData = PlayerHelper.GetAuthData(player.Owner);
-            if (authData == null) return false;
+            if (player.Owner != null)
+            {
+                NetworkAuthenticatorNuclearOption.AuthData authData = PlayerHelper.GetAuthData(player.Owner);
+                if (authData != null)
+                {
+                    steamId = authData.SteamID.m_SteamID;
+                    if (steamId != 0) return true;
+                }
+            }
 
-            steamId = authData.SteamID.m_SteamID;
-            return steamId != 0;
+            /* Discovered that in single player, the player's steamId may not actually get captured.
+               Apparently this is because in single player, no multiplayer authenticatino ever happens,
+               so the player's steam id is blank using the abover method.
+               So, I need to do this to detect that the game is running in single player mode and
+               use a different method of getting the player's steam ID. Getting the player's steam ID
+               is crucial to a lot of things working correctly in this mod.
+            */
+            if (player.IsHostPlayer && SteamUser.BLoggedOn())
+            {
+                steamId = SteamUser.GetSteamID().m_SteamID;
+                return steamId != 0;
+            }
+
+            return false;
+        }
+
+        /* This was another bitch to diagnose. Apparently, some mods (I'm looking at you GrayWar)
+           do some kind of fuckery with the player names, so getting individual player names using
+           the standard Nuclear Option way just gives you "Player" instead of the player's actual
+           steam name. Don't know what the hell they're doing to fuck that up, but ok. So, I'm now
+           using a fallback method here to help grab a player's name from SOMEWHERE in case there
+           are other mods that fuck with this. Didn't think I'd have to do this, but here we are lol.
+           May still not work in single player if GrayWar (or other mod that does weird shenanigans with names)
+           is being used, but you can't win em all.
+        */
+        internal static string GetPlayerDisplayName(Player player)
+        {
+            if (player == null) return "Unknown";
+
+            string clientReported = player.GetPlayerName().ClientReportedSteamName;
+            if (!string.IsNullOrEmpty(clientReported)) return clientReported;
+
+            return player.GetDisplayName(PlayerNameContext.Other);
         }
     }
 
-    /* Used for telling players what this mod does when they connect to the server
-       Need to use RpcTargetServerMessage because the other function that sends messages
-       directly to individual players apparently removes any kind of text formatting information
-       from the message, so I can't make this message orange without using this method.
-    */
+    // Used for telling players what this mod does when they connect to the server.
     [HarmonyPatch(typeof(NetworkManagerNuclearOption), "SpawnCharacter")]
     public static class ConnectMessageBroadcast
     {
-        public static void Postfix(Mirage.INetworkPlayer __0)
+        public static void Postfix(INetworkPlayer networkPlayer)
         {
             if (!ServerDetection.IsServer) return;
-            if (__0 == null) return;
-            if (!PlayerHelper.TryGetPlayer<Player>(__0, out Player player) || player == null) return;
-            if (player.Owner == null) return;
+            if (!Plugin.CooldownSystem.Value) return;
 
-            ChatManager chatManager = NetworkSceneSingleton<ChatManager>.i;
-            if (chatManager == null) return;
+            if (networkPlayer == null) return;
+            if (!PlayerHelper.TryGetPlayer<Player>(networkPlayer, out Player player) || player == null) return;
 
-            chatManager.RpcTargetServerMessage(player.Owner, Welcome(), true);
+            MessageHandler.MessagePlayer(Welcome(), player);
         }
 
         private static string Welcome()
         {
-            string rtbMsg = !Plugin.FastMode.Value ? "\n• Next, they need to return to base with you safely to drop you off (successful sortie)." : "";
-            string message = "<color=#FF9822FF>This is One Life Only! Your pilot needs to survive for you to take off in a new aircraft. If you eject, you can be rescued by helis." +
-                             "\n• First, they have to land right next to you and pick you up." +
-                             rtbMsg +
-                             "\n• And then you should be able to spawn again.</color>";
+            string fastMode = Plugin.FastMode.Value ? "FAST MODE" : "SLOW MODE";
+            string rtbMsg = !Plugin.FastMode.Value ? "\n• Next, the friendly heli pilot needs to return to base with you safely to drop you off (successful sortie)." : "";
+
+            var segments = new (string text, MessageHandler.Color color)[]
+            {
+                ($"This is One Life Only: (Cooldown System + {fastMode}) Your pilot needs to survive for you to take off in a new aircraft. If you eject, you can be rescued by helis.", MessageHandler.Color.ORANGE),
+                (Plugin.FastMode.Value ? "\n• A friendly heli pilot needs to pick you up to rescue you." : "\n• First, they need to pick you up, like you would a normal rescue.", MessageHandler.Color.ORANGE),
+                (rtbMsg, MessageHandler.Color.ORANGE),
+                ("\n• And then you should be able to spawn again.", MessageHandler.Color.ORANGE)
+            };
+
+            string message = MessageHandler.BuildMessage(segments);
 
             return message;
         }
@@ -107,11 +149,18 @@ namespace OneLife
     [HarmonyPatch(typeof(NetworkManagerNuclearOption), "OnServerDisconnect")]
     public static class PlayerDisconnectedPatch
     {
-        public static void Prefix(Mirage.INetworkPlayer __0)
+        public static void Prefix(INetworkPlayer __0, out FactionHQ __state)
         {
+            __state = null;
             if (!ServerDetection.IsServer) return;
+            if (!Plugin.CooldownSystem.Value) return;
+
             if (__0 == null) return;
             if (!PlayerHelper.TryGetPlayer<Player>(__0, out Player player) || player == null) return;
+
+            // Capturing the disconnecting player's faction here, so the mod can check
+            // if the player's faction is now in failstate.
+            __state = player.HQ;
 
             if (RescueState.DeathCooldown.TryGetValue(player, out DateTime until))
             {
@@ -119,10 +168,10 @@ namespace OneLife
                 {
                     bool wasEjected = RescueState.Blocked.Contains(player);
 
-                    /* Storing the same absolute deadline directly, rather than a remaining
-                       duration to be recomputed against whenever they happen to reconnect -
-                       this is what makes the cooldown keep ticking in real time through a
-                       disconnect, instead of pausing and resuming later.
+                    /* Saving the actual deadline for when the cooldown will be over
+                       instead of a time remaining so that a player's cooldown can actually
+                       expire while they're disconnected now. We felt pausing cooldowns if a 
+                       player disconnects felt a bit too punishing.
                     */
                     RescueState.CooldownRemaining[steamId] = until;
                     if (wasEjected)
@@ -134,7 +183,7 @@ namespace OneLife
                         RescueState.EjectedCooldownRemaining.Remove(steamId);
                     }
 
-                    Plugin.Log.LogInfo($"{player.GetDisplayName(PlayerNameContext.Other)} disconnected with {(until - DateTime.UtcNow).TotalMinutes:0.0} minute(s) remaining on their cooldown. Their cooldown will keep counting down while they're disconnected.");
+                    Plugin.Log.LogInfo($"{PlayerIdentityHelper.GetPlayerDisplayName(player)} disconnected with {(until - DateTime.UtcNow).TotalMinutes:0.0} minute(s) remaining on their cooldown. Their cooldown will keep counting down while they're disconnected.");
                 }
             }
 
@@ -147,12 +196,13 @@ namespace OneLife
 
             /* If they were still ejected and awaiting rescue at the moment they disconnected,
                their old pilot body would otherwise just sit abandoned in the world forever
-               once they eventually reconnect and spawn a fresh one - clean it up here instead.
+               once they eventually reconnect and spawn a fresh one. So, I'm destroying it from the 
+               world here when they disconnect.
             */
-/*            if (wasStillBlocked)
-            {
-                EjectionHandler.RemoveLeftoverPilots(player);
-            }*/
+            /*            if (wasStillBlocked)
+                        {
+                            EjectionHandler.RemoveLeftoverPilots(player);
+                        }*/
 
             /* Remove player from ConnectedPlayers map because they disconnected, so there isn't any
                'Player' object for them until they reconnect. The SpawnCharacter harmony patch
@@ -162,6 +212,118 @@ namespace OneLife
             {
                 RescueState.ConnectedPlayers.Remove(disconnectedSteamId);
             }
+        }
+
+        public static void Postfix(FactionHQ __state)
+        {
+            if (!ServerDetection.IsServer) return;
+            if (!Plugin.CooldownSystem.Value) return;
+            if (__state == null) return;
+
+            string defeatMessage = "The last person on your team that wasn't on cooldown has abandoned all of you! There's nobody left that's not on cooldown! Mission failed!";
+            DefeatHandler.CheckIfMissionFailed(__state, defeatMessage);
+        }
+    }
+
+    /*=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
+      LIVES SYSTEM DOWN HERE
+      =-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
+    */
+    /* For now I'm duplicating all the necessary patches in the cooldown system and modifying them
+       for the lives system. I want to keep them separated for now because that just makes working
+       on the two separate systems easier. I may end up combining all of them into single patches later
+       but I probably won't because having them separated makes it easier to work on.
+    */
+
+    /* In the lives system, this patch needs to grant newly-connected players all their lives.
+       This does basically the same thing as the cooldown system patch, but it grants lives to 
+       new players. Don't need to give players their lives back if they disconnect because that's
+       already automatically tracked and keyed with their steam id. I need to do the same shit
+       with the cooldown system because that'll simplify things a good amount.
+    */
+    [HarmonyPatch(typeof(NetworkManagerNuclearOption), "SpawnCharacter")]
+    public static class LivesConnectionHandler
+    {
+        public static void Postfix(INetworkPlayer __0)
+        {
+            if (!ServerDetection.IsServer) return;
+            if (!Plugin.LivesSystem.Value) return;
+
+            if (__0 == null) return;
+            if (!PlayerHelper.TryGetPlayer<Player>(__0, out Player player) || player == null) return;
+
+            if (!PlayerIdentityHelper.TryGetSteamId(player, out ulong steamId)) return;
+
+            RescueState.ConnectedPlayers[steamId] = player;
+
+            RescueState.PlayerNames[steamId] = PlayerIdentityHelper.GetPlayerDisplayName(player);
+
+            if (!RescueState.PlayerLives.ContainsKey(steamId))
+            {
+                RescueState.PlayerLives[steamId] = Plugin.PlayerLives.Value;
+                Plugin.Log.LogInfo($"{PlayerIdentityHelper.GetPlayerDisplayName(player)} connected for the first time and was granted {Plugin.PlayerLives.Value} life/lives.");
+            }
+
+            MessageHandler.MessagePlayer(Welcome(), player);
+        }
+
+        private static string Welcome()
+        {
+            string fastMode = Plugin.FastMode.Value ? "FAST MODE" : "SLOW MODE";
+            string rtbMsg = Plugin.FastMode.Value ? "\n• In this mode, you do NOT need to RTB to rescue a player. Just pick them up and they'll get their life back immediately!" :
+                                                    "\n• In this mode, you MUST RTB after picking up an ejected pilot to rescue them and give them a life back!";
+
+            var segments = new (string text, MessageHandler.Color color)[]
+            {
+                ("This is One Life Only: (Lives System + " + fastMode + ")", MessageHandler.Color.ORANGE),
+                ("\n• You lose a life every time your pilot dies or ejects.", MessageHandler.Color.ORANGE),
+                ("\n• If you eject, you can get a life back if one of your pilots in the field gets rescued.", MessageHandler.Color.ORANGE),
+                (rtbMsg, MessageHandler.Color.ORANGE),
+                ("\n• And if that doesn't happen, you have to wait for the life giver to grace you with a new life, which will happen every", MessageHandler.Color.ORANGE),
+                ($" {Plugin.LifeGiverTimer.Value} minutes", MessageHandler.Color.WHITE),
+                (" in this mission.", MessageHandler.Color.ORANGE),
+                ("\n• For this mission, your max lives are set to", MessageHandler.Color.ORANGE),
+                ($" {Plugin.PlayerLives.Value} lives.", MessageHandler.Color.WHITE)
+            };
+
+            string message = MessageHandler.BuildMessage(segments);
+            
+            return message;
+        }
+    }
+
+    // Keeps ConnectedPlayers accurate.
+    [HarmonyPatch(typeof(NetworkManagerNuclearOption), "OnServerDisconnect")]
+    public static class LivesPlayerDisconnectedPatch
+    {
+        public static void Prefix(INetworkPlayer __0, out FactionHQ __state)
+        {
+            __state = null;
+
+            if (!ServerDetection.IsServer) return;
+            if (!Plugin.LivesSystem.Value) return;
+
+            if (__0 == null) return;
+            if (!PlayerHelper.TryGetPlayer<Player>(__0, out Player player) || player == null) return;
+
+            // Capturing the disconnecting player's faction here, so the mod can check
+            // if the player's faction is now in failstate.
+            __state = player.HQ;
+
+            if (PlayerIdentityHelper.TryGetSteamId(player, out ulong steamId))
+            {
+                RescueState.ConnectedPlayers.Remove(steamId);
+            }
+        }
+
+        public static void Postfix(FactionHQ __state)
+        {
+            if (!ServerDetection.IsServer) return;
+            if (!Plugin.LivesSystem.Value) return;
+            if (__state == null) return;
+
+            string defeatMessage = "The last teammate with any lives on your team has abandoned you! Nobody left has any lives! Mission failed!";
+            LivesDefeatHandler.CheckIfMissionFailed(__state, defeatMessage);
         }
     }
 }

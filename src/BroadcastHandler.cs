@@ -6,8 +6,8 @@ using System.Linq;
 namespace OneLife
 {
     /* Periodically broadcasts remaining cooldown times to all players
-     via the game's own faction message system, so players can see
-     who's still waiting for their cooldown to expire.
+       via the game's own faction message system, so players can see
+       who's still waiting for their cooldown to expire.
     */
     internal static class BroadcastHandler
     {
@@ -21,20 +21,29 @@ namespace OneLife
             // Don't broadcast anything if nobody is on cooldown.
             if (RescueState.DeathCooldown.Count == 0) return;
 
-            //Get a list of all players on cooldown.
-            List<string> entries = RescueState.DeathCooldown
+            // Group players by their factions so only players in any given faction get a broadcasted message
+            // for players on cooldown in THEIR OWN faction, not the entire lobby.
+            var groupedPlayers = RescueState.DeathCooldown
                 .Where(kvp => !RescueState.StillFalling.Contains(kvp.Key))
-                .Select(kvp => $"{kvp.Key.GetDisplayName(PlayerNameContext.Other)} " +
-                                $"({(kvp.Value - now).TotalMinutes:0.0} min.)")
-                .ToList();
+                .GroupBy(kvp => kvp.Key.HQ);
 
-            if (entries.Count == 0) return;
+            foreach (var factionGroup in groupedPlayers)
+            {
+                FactionHQ hq = factionGroup.Key;
+                if (hq == null) continue;
 
-            string message = $"<color=#FF9822FF>Respawn cooldowns: " + string.Join(", ", entries);
-            message = string.Concat(message, "</color>");
+                List<string> entries = factionGroup
+                    .Select(kvp => $"{PlayerIdentityHelper.GetPlayerDisplayName(kvp.Key)} " +
+                                    $"({(kvp.Value - now).TotalMinutes:0.0} min.)")
+                    .ToList();
 
-            // Broadcast message to entire server.
-            MissionMessages.ShowMessage(message, true, null, true);
+                if (entries.Count == 0) continue;
+
+                string message = $"Respawn cooldowns: {string.Join(", ", entries)}";
+
+                // Broadcast message to entire faction.
+                MessageHandler.BroadcastToFaction(message, hq, MessageHandler.Color.ORANGE);
+            }
         }
     }
 
@@ -62,7 +71,7 @@ namespace OneLife
 
                 /* If they were still ejected and awaiting rescue when their cooldown expired,
                    their old pilot body would otherwise just sit abandoned in the world
-                   forever once they respawn a fresh one - clean it up here instead.
+                   forever once they respawn a fresh one. We get rid of their body here.
                 */
                 if (wasEjected)
                 {
@@ -70,10 +79,61 @@ namespace OneLife
                 }
 
                 //Broadcasts message
-                string msg = $"<color=#21FF68FF>{player.GetDisplayName(PlayerNameContext.Other)}'s cooldown expired! They can now respawn!</color>";
+                string msg = $"{PlayerIdentityHelper.GetPlayerDisplayName(player)}'s cooldown expired! They can now respawn!";
 
-                MissionMessages.ShowMessage(msg, true, null, true);
+                MessageHandler.BroadcastToFaction(msg, player.HQ, MessageHandler.Color.GREEN);
                 RescueState.DeathCooldown.Remove(player);
+            }
+        }
+    }
+
+    internal static class OutOfLivesBroadcaster
+    {
+        public static void BroadcastIfAnyOutOfLives()
+        {
+            if (!ServerDetection.IsServer) return;
+            if (!Plugin.LivesSystem.Value) return;
+
+            if (RescueState.PlayerLives.Count == 0) return;
+
+            DateTime now = DateTime.UtcNow;
+
+            /* Grouping players that're out of lives by their faction and keeping them all
+               keyed by their steam id instead of their Player object. Will do the same
+               kind of keying with the cooldown system eventually.
+            */
+            var groupedPlayers = RescueState.PlayerLives
+                .Where(kvp => kvp.Value <= 0)
+                .Select(kvp => (SteamId: kvp.Key, Player: RescueState.ConnectedPlayers.TryGetValue(kvp.Key, out Player player) ? player : null))
+                .Where(entry => entry.Player != null)
+                .GroupBy(entry => entry.Player.HQ);
+
+            foreach (var factionGroup in groupedPlayers)
+            {
+                FactionHQ hq = factionGroup.Key;
+                if (hq == null) continue;
+
+                List<string> entries = factionGroup
+                    .Select(entry =>
+                    {
+                        string name = PlayerIdentityHelper.GetPlayerDisplayName(entry.Player);
+
+                        if (RescueState.NextLifeGrantTime.TryGetValue(entry.SteamId, out DateTime nextGrant))
+                        {
+                            double minutesRemaining = Math.Max(0, (nextGrant - now).TotalMinutes);
+                            return $"{name} ({minutesRemaining:0.0} min.)";
+                        }
+
+                        return name;
+                    })
+                    .ToList();
+
+                if (entries.Count == 0) continue;
+
+                string message = $"Players out of lives and their Life Giver timers: {string.Join(", ", entries)}";
+
+                // Broadcast message to entire faction.
+                MessageHandler.BroadcastToFaction(message, hq, MessageHandler.Color.ORANGE);
             }
         }
     }
